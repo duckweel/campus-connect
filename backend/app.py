@@ -1,4 +1,5 @@
 import os
+from uuid import UUID
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
@@ -33,6 +34,7 @@ def index():
         "endpoints": [
             "GET /api/events",
             "GET /api/events/<id>",
+            "GET /api/users/<id>",
             "POST /api/registrations",
             "GET /api/me/registrations",
             "GET /api/events/<id>/registrations",
@@ -68,6 +70,23 @@ def get_event(event_id):
         return database_error(error)
 
 
+@app.route("/api/users/<user_id>", methods=["GET"])
+def get_user(user_id):
+    if not is_uuid(user_id):
+        return jsonify({"error": "user_id must be a valid UUID"}), 400
+
+    try:
+        result = (supabase.table("users").select("id,role").eq("id", user_id)
+                  .limit(1).execute())
+        if not result.data:
+            return jsonify({"error": "User not found"}), 404
+        return jsonify(result.data[0])
+    except APIError as error:
+        return database_error(error)
+    except Exception as error:
+        return database_error(error)
+
+
 @app.route("/api/registrations", methods=["POST", "OPTIONS"])
 def create_registration():
     if request.method == "OPTIONS":
@@ -78,6 +97,10 @@ def create_registration():
     event_id = payload.get("event_id")
     if not user_id or not event_id:
         return jsonify({"error": "user_id and event_id are required"}), 400
+    if not is_uuid(user_id):
+        return jsonify({"error": "user_id must be a valid UUID"}), 400
+    if not is_uuid(event_id):
+        return jsonify({"error": "event_id must be a valid UUID"}), 400
 
     try:
         event_result = (supabase.table("events").select("id,capacity")
@@ -121,8 +144,11 @@ def list_my_registrations():
             "id,user_id,event_id,created_at,users(id,email,role),events(id,organizer_id,title,capacity,status)"
         )
         user_id = request.args.get("user_id")
-        if user_id:
-            query = query.eq("user_id", user_id)
+        if not user_id:
+            return jsonify({"error": "user_id is required"}), 400
+        if not is_uuid(user_id):
+            return jsonify({"error": "user_id must be a valid UUID"}), 400
+        query = query.eq("user_id", user_id)
         return jsonify(query.order("created_at", desc=True).execute().data)
     except APIError as error:
         return database_error(error)
@@ -157,6 +183,14 @@ def database_error(error):
         }), 503
     message = getattr(error, "message", None) or str(error) or "Database request failed"
     return jsonify({"error": message}), 500
+
+
+def is_uuid(value):
+    try:
+        UUID(str(value))
+        return True
+    except (ValueError, TypeError, AttributeError):
+        return False
 
 
 if __name__ == "__main__":
